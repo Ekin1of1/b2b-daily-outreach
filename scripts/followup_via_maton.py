@@ -252,7 +252,8 @@ def cmd_send(cfg, args):
         failures.pop(key, None)
         save_json(fail_log, failures)
         status = "跟进完成" if rnd >= max_rounds else "跟进中"
-        angle = cfg["followup_angles"][(rnd - 1) % len(cfg["followup_angles"])]
+        # 台账该列是「下次写作角度」，故写入下一轮（rnd+1）的角度，与 --list 的口径衔接
+        angle = cfg["followup_angles"][rnd % len(cfg["followup_angles"])]
         write_schedule_row(ws, info["row"], round=rnd, last=today.isoformat(),
                            next=(today + timedelta(days=interval)).isoformat(),
                            status=status, angle=angle, note=f"第 {rnd} 轮跟进已发送")
