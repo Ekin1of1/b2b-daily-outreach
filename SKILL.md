@@ -42,7 +42,7 @@ npm install -g @maton/cli agent-browser --offline
 
 - **台账**（`config.ledger_path`，4 个 sheet，列定义见 `references/ledger_schema.md`）：
   明细主表 / 去重清单（去重真相源）/ 回信登记 / 跟进排期。首次使用跑 `python3 scripts/init_ledger.py` 生成模板。
-- **草稿**：`draft_dir/*.eml` 首封，文件名 `<序号>_<公司名>.eml`；`draft_dir/跟进/F<序号>_<公司名>_R<轮次>.eml` 跟进信。
+- **草稿**：`draft_dir/*.eml` 首封，文件名 `<序号>_<公司名>.eml`；`draft_dir/跟进/F<序号>_<公司名>_R<轮次>.eml` 跟进信。发送成功后草稿会被归档到 `已发送/<日期>/`（跟进为 `跟进/已发送/<日期>/`），归档目录是子目录，不会被待发扫描误收。
 - **状态**（`state_dir`，全部可重建或幂等）：`sent.json` `followup_sent.json`（已发去重）、`send_failures.json` `followup_failures.json`（失败原因）、`replies_detected.json`（回信）、`wecom_push_failures.json`（推送失败）、`translation_queue.json`（待译原文）、`translations.json`（译文）、`dedup_result.json`（当轮去重结果）。
 
 ## 十步工作流（每步带通过判据）
@@ -57,17 +57,20 @@ npm install -g @maton/cli agent-browser --offline
 - **G2b 三方去重（必做）**：两渠道各存 JSON → `python3 scripts/dedup_map_leads.py --web <网页.json> --map <地图.json>` → 读 `state/dedup_result.json`，只取 `qualified` 进入写信；`removed` 为撞台账/撞另一渠道/渠道内重复，一律不开发。判据：qualified 达到当日目标数，不足则补挖。
 - **G3 核验**：契合度最高的前几家用 agent-browser 深挖官网；邮箱三级制 **P1** 决策人直邮（优先）/ **P2** 官网职能邮箱 / **P3** 目录来源（汇报列出）。背调字段：公司产品范围、成立与发展史、注册与经营地址、制造商/贸易商/经销商属性、联系方式、老板/CEO/采购负责人、工商状态、关联公司、规模、认证、进出口活动、风险信号。判据：决策人 + 官网原话 + 专属事实齐全。
 - **G4 写作**：一封一话题，≥2 个公司专属事实 + ≥1 处官网原话，禁止跨公司复用句子；标题 ≤8 英文词且具体；正文纯英文（德英客户可加一句本地语问候）；To 必须真实合法邮箱，绝不用占位。**去 AI 味必过**：按 `references/writing.md` 清单自检。判据：To 合法、标题合规、签名逐行独立、附件必带、高危词清零。
-- **G5 首封发送**：`python3 scripts/send_via_maton.py --min-seq <今日最小序号>`；先 `--dry-run` 预览。失败读 `send_failures.json` 分类原因，按失败数补发（≤ `max_retries` 轮），已发不重复；发出后自动登记跟进排期。判据：成功 + 仍失败 = 当日草稿数。
+- **G5 首封发送**：`python3 scripts/send_via_maton.py --min-seq <今日最小序号>`；**先 `--dry-run` 预览并确认附件显示为真实文件名**（显示「附件缺失」立即停止，不得实发）。失败读 `send_failures.json` 分类原因，按失败数补发（≤ `max_retries` 轮），已发不重复；发出后自动登记跟进排期，并把草稿归档到 `已发送/<日期>/`。判据：成功 + 仍失败 = 当日草稿数。
 - **G6 回信检测 + 双语推送**：`python3 scripts/check_replies.py` 登记回信，并把对应客户跟进状态标记为「已回复-停止跟进」。**绝不回复。** 有新回信时：`python3 scripts/notify_wecom.py --prepare` 导出原文 → Agent 逐封忠实翻译写入 `state/translations.json`（不新增事实、不代写回复）→ `python3 scripts/notify_wecom.py` 推送【译文 + 原封邮件原文】给操作者本人；失败写 `wecom_push_failures.json` 不中断，恢复后 `--retry` 补推。判据：每条已推回信 `wecom_pushed=True` 且有对应译文。
-- **G7 跟进（循环，去 AI 味必过）**：`python3 scripts/followup_via_maton.py --list` 列出今日待写客户 → 逐封个性化写跟进信（**全新主题，不得 Re:**，同样执行 G4 自检）→ `--send`。四轮角度轮换：R1 补充价值点 / R2 社会证明 / R3 低门槛动作 / R4 礼貌收尾；固定间隔、最多 4 轮、回信即停。判据：已回信客户 0 跟进。
+- **G7 跟进（循环，去 AI 味必过）**：`python3 scripts/followup_via_maton.py --list` 列出今日待写客户（**`--list` 会列出全部到期客户，不代表全部都要写**）→ **只写当日上限内的草稿**（最多 `followup_daily_limit` 封，超出时按序号从小到大取，其余留待次日——多写的草稿不会发出，只会堆积并与次日草稿混淆）→ 逐封个性化写跟进信到 `draft_dir/跟进/F<序号>_<公司名>_R<轮次>.eml`（命名必须严格，脚本按文件名解析序号与轮次；**全新主题，不得 Re:**；同样执行 G4 自检）→ **实发前必须先 `--send --dry-run`**，确认附件显示为真实文件名，显示「附件缺失」立即停止并汇报，不得实发 → `python3 scripts/followup_via_maton.py --send`，发送成功后草稿归档到 `跟进/已发送/<日期>/`。四轮角度轮换：R1 补充价值点 / R2 社会证明 / R3 低门槛动作 / R4 礼貌收尾；固定间隔、最多 4 轮、回信即停。判据：已回信客户 0 跟进；当日草稿数 ≤ `followup_daily_limit`。
 - **G8 台账登记**：当日 qualified 客户写入明细表 16 列与去重清单 8 列，按契合度降序，写完用 openpyxl 独立回读验证。
 - **G9 汇报 + 记忆**：中文汇报新增客户（注明渠道与国家/地区）、累计数、市场分布、Top3 及理由、三方去重结果（合格/剔除数及原因）、首封发送结果（成功/失败/补发/原因）、跟进轮次分布、回信检测情况、推送结果、待确认邮箱；明确写明「客户回信由人工回复，Agent 未自动回复」。
 
 ## 关键防坑（复盘固化）
 
 - **账号防呆**：账号取 `config.sender_email` 并与 ACTIVE 连接比对，不一致拒发。
-- **附件必带**：首封与跟进都带 `config.attachment_path`，路径不存在即拒发。
+- **附件必带**：首封与跟进都带 `config.attachment_path`，路径不存在即拒发（退出码 3，不发任何邮件）；dry-run 只如实告警「附件缺失」，不阻断预览。
 - **只发当日草稿**：首封必须传 `--min-seq`，避免误发历史样板。
+- **发送成功即归档**：草稿移到 `已发送/<日期>/`，同名自动加序号不覆盖；发送失败不归档，草稿留在原处等补发。`archive_sent=false` 可关闭。归档后即使 `sent.json` 丢失也不会整目录重发。
+- **记账失败不补发**：邮件一旦发出，写 `sent.json` / `followup_sent.json` 失败会立即中断整批（退出码 4）而不是进入补发，避免重复发送；归档与台账回写失败只告警。
+- **非法收件地址不补发**：To 非合法邮箱时直接跳过并记入失败日志（`attempts=0`），不占用补发轮次。
 - **三方去重**：写信前必跑去重脚本，撞车项一律不开发，不足则补挖。
 - **失败补发**：逐封容错 + 即时落盘；失败按数补发，已发不重复。
 - **回信即停**：检测到回信后写台账并停跟进；跟进脚本 `--list` / `--send` 双重校验已回信客户。

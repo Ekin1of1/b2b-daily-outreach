@@ -8,7 +8,9 @@
 2. --send：把 followup_dir 下写好的跟进信发出，并回写台账「跟进排期」；
 3. 客户一旦回信（state/replies_detected.json 或台账「客户回信登记」有记录），
    立即停止该客户后续跟进；
-4. 账号防呆、强制附件、逐封容错、失败诊断、按失败数补发，口径与首封脚本一致。
+4. 账号防呆、强制附件、逐封容错、失败诊断、按失败数补发，口径与首封脚本一致；
+5. 发送成功后把跟进草稿归档到 跟进/已发送/<日期>/（config.archive_sent，默认开启），
+   避免草稿堆积、以及 followup_sent.json 丢失时整目录被重发。
 
 【红线】
 - 跟进信是【全新邮件】（新主题），绝不使用 Re: 或回复线程；
@@ -29,7 +31,7 @@ import openpyxl
 
 from common import (load_config, state_path, sheet, load_json, save_json,
                     parse_eml, resolve_sender_connection, resolve_attachment,
-                    send_mail, EMAIL_RE)
+                    send_mail, archive_draft, EMAIL_RE)
 
 # 台账「跟进排期」列号（1-based），与 references/ledger_schema.md 一致
 C_SEQ, C_NAME, C_EMAIL, C_DECISION, C_FIRST, C_LAST, C_ROUND, C_NEXT, \
@@ -231,7 +233,8 @@ def cmd_send(cfg, args):
             continue
         todo.append((f, seq, rnd, info, key))
 
-    print(f"待发送跟进信 {len(todo)} 封，当日上限 {limit}，附件 {attachment}")
+    print(f"待发送跟进信 {len(todo)} 封，当日上限 {limit}，"
+          f"附件 {attachment or '缺失（实发会直接拒发，本次仅为预览）'}")
     if dry_run:
         for f, seq, rnd, info, key in todo[:limit]:
             to, subj, body = parse_eml(os.path.join(follow_dir, f))
@@ -241,36 +244,57 @@ def cmd_send(cfg, args):
     if not conn_id:
         return 3
 
-    def attempt(f, seq, rnd, info, key, to, subj, body):
-        if not EMAIL_RE.match(to):
-            raise RuntimeError("收件地址不合法/占位，拒绝发送")
-        send_mail(cfg, conn_id, to, subj, body, attachment)
-        follow_sent[key] = {"seq": seq, "name": str(info["name"]), "to": to,
-                            "round": rnd, "subject": subj,
-                            "sent_at": time.strftime("%Y-%m-%d %H:%M:%S")}
-        save_json(sent_log, follow_sent)
-        failures.pop(key, None)
-        save_json(fail_log, failures)
-        status = "跟进完成" if rnd >= max_rounds else "跟进中"
-        # 台账该列是「下次写作角度」，故写入下一轮（rnd+1）的角度，与 --list 的口径衔接
-        angle = cfg["followup_angles"][rnd % len(cfg["followup_angles"])]
-        write_schedule_row(ws, info["row"], round=rnd, last=today.isoformat(),
-                           next=(today + timedelta(days=interval)).isoformat(),
-                           status=status, angle=angle, note=f"第 {rnd} 轮跟进已发送")
-        wb.save(cfg["ledger_path"])
+    def record_sent(f, seq, rnd, info, key, to, subj):
+        """邮件已发出后的记账。
+
+        followup_sent.json 写不进去时必须中断整批：继续跑会让这一轮在下次重跑时被再发一次。
+        归档与台账回写失败只告警，不影响已发送结果，也绝不触发补发。
+        """
+        try:
+            follow_sent[key] = {"seq": seq, "name": str(info["name"]), "to": to,
+                                "round": rnd, "subject": subj,
+                                "sent_at": time.strftime("%Y-%m-%d %H:%M:%S")}
+            save_json(sent_log, follow_sent)
+            failures.pop(key, None)
+            save_json(fail_log, failures)
+        except Exception as exc:
+            print(f"[严重] {f} 已发出，但 followup_sent.json 写入失败：{exc}")
+            print("已中断后续发送：继续跑会导致下次重跑时重复发送。"
+                  "请人工核对该封、修复状态文件后重跑。")
+            raise SystemExit(4)
+        archive_draft(cfg, follow_dir, f)
+        try:
+            status = "跟进完成" if rnd >= max_rounds else "跟进中"
+            # 台账该列是「下次写作角度」，故写入下一轮（rnd+1）的角度，与 --list 的口径衔接
+            angle = cfg["followup_angles"][rnd % len(cfg["followup_angles"])]
+            write_schedule_row(ws, info["row"], round=rnd, last=today.isoformat(),
+                               next=(today + timedelta(days=interval)).isoformat(),
+                               status=status, angle=angle, note=f"第 {rnd} 轮跟进已发送")
+            wb.save(cfg["ledger_path"])
+        except Exception as exc:
+            print(f"[告警] 跟进排期回写失败（邮件已发出，请人工核对台账）：{f} -> {exc}")
 
     sent_today, failed_today = [], []
     for f, seq, rnd, info, key in todo[:limit]:
         to, subj, body = parse_eml(os.path.join(follow_dir, f))
+        if not EMAIL_RE.match(to):
+            reason = "收件地址不合法/占位，拒绝发送"
+            failures[key] = {"to": to, "reason": reason, "attempts": 0}
+            save_json(fail_log, failures)
+            print(f"[跳过] {f} -> {reason}（已记入失败日志 {key}，不进入补发）")
+            continue
         try:
-            attempt(f, seq, rnd, info, key, to, subj, body)
-            sent_today.append(f)
-            print(f"[已发送] {f} -> {to}（第 {rnd} 轮）")
+            send_mail(cfg, conn_id, to, subj, body, attachment)
         except Exception as exc:
             failures[key] = {"to": to, "reason": str(exc), "attempts": 1}
             save_json(fail_log, failures)
             failed_today.append((f, seq, rnd, info, key, to, subj, body))
             print(f"[失败] {f} -> {exc}")
+            continue
+        # 邮件已发出：以下记账步骤失败绝不能触发补发，否则会重复发送
+        record_sent(f, seq, rnd, info, key, to, subj)
+        sent_today.append(f)
+        print(f"[已发送] {f} -> {to}（第 {rnd} 轮）")
 
     retry = list(failed_today)
     for rnd_i in range(1, int(cfg["max_retries"]) + 1):
@@ -282,14 +306,17 @@ def cmd_send(cfg, args):
         for item in retry:
             f, seq, rnd, info, key, to, subj, body = item
             try:
-                attempt(f, seq, rnd, info, key, to, subj, body)
-                sent_today.append(f)
-                print(f"[补发成功] {f} -> {to}")
+                send_mail(cfg, conn_id, to, subj, body, attachment)
             except Exception as exc:
                 failures[key] = {"to": to, "reason": str(exc), "attempts": rnd_i + 1}
                 save_json(fail_log, failures)
                 nxt_retry.append(item)
                 print(f"[补发失败] {f} -> {exc}")
+                continue
+            # 邮件已发出：以下记账步骤失败绝不能触发再次补发
+            record_sent(f, seq, rnd, info, key, to, subj)
+            sent_today.append(f)
+            print(f"[补发成功] {f} -> {to}")
         retry = nxt_retry
 
     print("\n========== 跟进发送汇总 ==========")

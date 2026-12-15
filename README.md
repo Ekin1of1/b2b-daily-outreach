@@ -72,7 +72,9 @@ python3 scripts/notify_wecom.py --retry       # 失败补推
 
 # 5) 跟进（固定间隔循环）
 python3 scripts/followup_via_maton.py --list
+#   → --list 会列出全部到期客户；只写 followup_daily_limit 以内的草稿
 #   → 写跟进信到 draft_dir/跟进/F<序号>_<公司名>_R<轮次>.eml
+python3 scripts/followup_via_maton.py --send --dry-run   # 先预览，确认附件存在
 python3 scripts/followup_via_maton.py --send
 ```
 
@@ -91,6 +93,7 @@ python3 scripts/followup_via_maton.py --send
 | `ledger_path` | 台账 xlsx 路径 |
 | `attachment_path` | 每封必附的公司介绍文件；缺失即拒发 |
 | `state_dir` | 状态文件目录（已发去重、失败原因、回信、译文等） |
+| `archive_sent` / `archive_dir` | 发送成功后是否把草稿归档到 `已发送/<日期>/`（默认 `true`）；`archive_dir` 留空表示放在各自草稿目录下 |
 | `daily_limit` / `followup_daily_limit` | 每日首封 / 跟进上限 |
 | `followup_interval_days` / `followup_max_rounds` | 跟进间隔与最大轮次 |
 | `followup_angles` | 四轮跟进写作角度 |
@@ -137,8 +140,10 @@ references/
 - 所有脚本**只发全新邮件**，不调用任何 reply / thread 接口；跟进信绝不使用 `Re:`。
 - 发件账号与已授权连接不一致时**拒发**，不会误用其他账号。
 - 回信推送**只发给操作者本人**（`notify.chat_id` 或 CLI 授权身份），绝不推给客户或第三方。
-- 收件地址非合法邮箱（占位符）时跳过并记入失败原因，不会发出。
-- 附件路径不存在时拒发，避免发出没有公司介绍的裸信。
+- 收件地址非合法邮箱（占位符）时跳过并记入失败原因，不会发出，也不会占用补发轮次。
+- 附件路径不存在时拒发（退出码 3），避免发出没有公司介绍的裸信；`--dry-run` 只如实告警，不阻断预览。
+- 发送成功后草稿归档到 `已发送/<日期>/`，即使状态文件丢失也不会整目录重发。
+- 邮件已发出但状态文件写入失败时立即中断整批（退出码 4），不会进入补发造成重复发送。
 
 ## 许可证
 

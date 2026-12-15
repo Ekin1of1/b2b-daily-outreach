@@ -9,6 +9,7 @@
 import os
 import re
 import json
+import time
 import email
 import subprocess
 from email.header import decode_header
@@ -31,6 +32,8 @@ DEFAULTS = {
     "state_dir": "./state",
     "daily_limit": 60,
     "draft_order": "newest",
+    "archive_sent": True,
+    "archive_dir": "",
     "max_retries": 2,
     "retry_interval_seconds": 20,
     "followup_interval_days": 3,
@@ -96,7 +99,7 @@ def load_config(path=None):
 
     base = os.path.dirname(os.path.abspath(path))
     for key in ("draft_dir", "ledger_path", "attachment_path",
-                "attachment_fallback", "state_dir"):
+                "attachment_fallback", "state_dir", "archive_dir"):
         cfg[key] = _expand(cfg.get(key), base)
 
     if not cfg.get("sender_email"):
@@ -279,6 +282,33 @@ def resolve_attachment(cfg, required=True):
             f"请在 config.json 设置 attachment_path，指向你的公司介绍文件。"
         )
     return None
+
+
+def archive_draft(cfg, src_dir, name):
+    """发送成功后把 .eml 归档到 已发送/<日期>/，避免草稿堆积与状态文件丢失时整目录重发。
+
+    仅当 config 的 archive_sent 为 true 时生效（默认 true）。
+    归档失败只告警，不影响已发送结果；同名文件已存在时自动加序号，不覆盖历史归档。
+    返回归档后的完整路径，未归档时返回 None。
+    """
+    if not cfg.get("archive_sent", False):
+        return None
+    try:
+        base = cfg.get("archive_dir") or os.path.join(src_dir, "已发送")
+        dest_dir = os.path.join(base, time.strftime("%Y-%m-%d"))
+        os.makedirs(dest_dir, exist_ok=True)
+        src = os.path.join(src_dir, name)
+        dest = os.path.join(dest_dir, name)
+        stem, ext = os.path.splitext(name)
+        n = 1
+        while os.path.exists(dest):
+            dest = os.path.join(dest_dir, f"{stem}_{n}{ext}")
+            n += 1
+        os.replace(src, dest)
+        return dest
+    except Exception as exc:
+        print(f"[告警] 草稿归档失败（邮件已发出，不影响结果）：{name} -> {exc}")
+        return None
 
 
 def send_mail(cfg, conn_id, to, subject, body, attachment=None):

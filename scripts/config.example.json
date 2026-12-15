@@ -22,6 +22,10 @@
   "max_retries": 2,
   "retry_interval_seconds": 20,
 
+  "_归档说明": "发送成功后把 .eml 移到 已发送/<YYYY-MM-DD>/（跟进信为 跟进/已发送/<日期>/），同名自动加序号不覆盖。归档可避免草稿堆积，以及 sent.json 丢失时整目录被重发。设为 false 则发送后草稿留在原处。archive_dir 留空表示放在各自草稿目录下的 已发送/。",
+  "archive_sent": true,
+  "archive_dir": "",
+
   "followup_interval_days": 3,
   "followup_max_rounds": 4,
   "followup_daily_limit": 60,

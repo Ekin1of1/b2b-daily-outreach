@@ -9,7 +9,9 @@
 3. 账号防呆：只有已授权的 ACTIVE google-mail 连接账号 == config.sender_email 才允许发送；
 4. 逐封容错：记录成功/失败与失败原因，按失败数补发（最多 max_retries 轮）；
 5. 每日上限 daily_limit 封；已发送去重真相源是 state/sent.json，不会重复发送；
-6. 发出后自动把客户登记进台账「跟进排期」，按 followup_interval_days 安排首轮跟进。
+6. 发出后自动把客户登记进台账「跟进排期」，按 followup_interval_days 安排首轮跟进；
+7. 发送成功后把草稿归档到 已发送/<日期>/（config.archive_sent，默认开启），
+   避免草稿目录堆积、以及 sent.json 丢失时整目录被重发。
 
 【绝不自动回复】
 本脚本只发【全新邮件】，不调用任何 reply / thread 回复接口。
@@ -28,7 +30,7 @@ from datetime import datetime, timedelta
 
 from common import (load_config, state_path, sheet, load_json, save_json,
                     parse_eml, resolve_sender_connection, resolve_attachment,
-                    send_mail, EMAIL_RE)
+                    send_mail, archive_draft, EMAIL_RE)
 
 
 def seq_of(name):
@@ -115,7 +117,10 @@ def main():
     pending = [f for f in files if f not in sent]
 
     print(f"待发送 {len(pending)} 封，当日上限 {limit}，发件账号 {cfg['sender_email']}")
-    print(f"附件：{attachment}")
+    if attachment:
+        print(f"附件：{attachment}")
+    else:
+        print("附件：缺失（实发会直接拒发，本次仅为预览）")
 
     if dry_run:
         for name in pending[:limit]:
@@ -127,31 +132,51 @@ def main():
     if not sender_ok:
         return 3
 
-    def attempt(name):
-        to, subject, body = parse_eml(os.path.join(draft_dir, name))
-        if not EMAIL_RE.match(to):
-            raise RuntimeError("收件地址不合法/占位，拒绝发送")
-        send_mail(cfg, conn_id, to, subject, body, attachment)
-        sent[name] = {"to": to, "subject": subject,
-                      "sent_at": time.strftime("%Y-%m-%d %H:%M:%S")}
-        save_json(sent_log, sent)
-        failures.pop(name, None)
-        save_json(fail_log, failures)
-        register_followup(cfg, name, to)
+    def record_sent(name, to, subject):
+        """邮件已发出后的记账。
+
+        sent.json 写不进去时必须中断整批：继续跑会让这一封在下次重跑时被再发一次。
+        归档与跟进排期登记失败只告警，不影响已发送结果，也绝不触发补发。
+        """
+        try:
+            sent[name] = {"to": to, "subject": subject,
+                          "sent_at": time.strftime("%Y-%m-%d %H:%M:%S")}
+            save_json(sent_log, sent)
+            failures.pop(name, None)
+            save_json(fail_log, failures)
+        except Exception as exc:
+            print(f"[严重] {name} 已发出，但 sent.json 写入失败：{exc}")
+            print("已中断后续发送：继续跑会导致下次重跑时重复发送。"
+                  "请人工核对该封、修复状态文件后重跑。")
+            raise SystemExit(4)
+        archive_draft(cfg, draft_dir, name)
+        try:
+            register_followup(cfg, name, to)
+        except Exception as exc:
+            print(f"[告警] 跟进排期登记失败（邮件已发出，请人工核对台账）：{name} -> {exc}")
 
     sent_today, failed_today = [], []
     for name in pending[:limit]:
+        to, subject, body = parse_eml(os.path.join(draft_dir, name))
+        if not EMAIL_RE.match(to):
+            reason = "收件地址不合法/占位，拒绝发送"
+            failures[name] = {"to": to, "reason": reason, "attempts": 0}
+            save_json(fail_log, failures)
+            print(f"[跳过] {name} -> {reason}（已记入失败日志，不进入补发）")
+            continue
         try:
-            attempt(name)
-            sent_today.append(name)
-            print(f"[已发送] {name}")
+            send_mail(cfg, conn_id, to, subject, body, attachment)
         except Exception as exc:
             reason = str(exc)
-            failures[name] = {"to": parse_eml(os.path.join(draft_dir, name))[0],
-                              "reason": reason, "attempts": 1}
+            failures[name] = {"to": to, "reason": reason, "attempts": 1}
             save_json(fail_log, failures)
             failed_today.append(name)
             print(f"[失败] {name} -> {reason}")
+            continue
+        # 邮件已发出：以下记账步骤失败绝不能触发补发，否则会重复发送
+        record_sent(name, to, subject)
+        sent_today.append(name)
+        print(f"[已发送] {name}")
 
     retry_list = [n for n in failed_today if n in failures]
     for rnd in range(1, int(cfg["max_retries"]) + 1):
@@ -161,16 +186,19 @@ def main():
         print(f"\n=== 第 {rnd} 轮补发，共 {len(retry_list)} 封 ===")
         nxt = []
         for name in retry_list:
+            to, subject, body = parse_eml(os.path.join(draft_dir, name))
             try:
-                attempt(name)
-                sent_today.append(name)
-                print(f"[补发成功] {name}")
+                send_mail(cfg, conn_id, to, subject, body, attachment)
             except Exception as exc:
-                failures[name] = {"to": failures.get(name, {}).get("to", ""),
-                                  "reason": str(exc), "attempts": rnd + 1}
+                failures[name] = {"to": to, "reason": str(exc), "attempts": rnd + 1}
                 save_json(fail_log, failures)
                 nxt.append(name)
                 print(f"[补发失败] {name} -> {exc}")
+                continue
+            # 邮件已发出：以下记账步骤失败绝不能触发再次补发
+            record_sent(name, to, subject)
+            sent_today.append(name)
+            print(f"[补发成功] {name}")
         retry_list = nxt
 
     print("\n========== 发送汇总 ==========")
