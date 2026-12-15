@@ -1,0 +1,52 @@
+{
+  "_说明": "复制本文件为 config.json 后按你的实际情况填写。config.json 已被 .gitignore 忽略，不会误传到仓库。",
+
+  "sender_email": "you@example.com",
+
+  "_cli说明": "发信走 Gmail 网关 CLI（默认 maton），回信推送走企业微信 CLI（默认 wecom-cli）。bin_dir 留空则从系统 PATH 查找。",
+  "mail_cli": "maton",
+  "mail_cli_bin_dir": "",
+  "wecom_cli": "wecom-cli",
+  "wecom_cli_bin_dir": "",
+
+  "_路径说明": "相对路径以 config.json 所在目录为基准；支持 ~ 与环境变量。",
+  "draft_dir": "./邮件草稿",
+  "followup_subdir": "跟进",
+  "ledger_path": "./outreach_ledger.xlsx",
+  "attachment_path": "./Company_Profile.docx",
+  "attachment_fallback": "",
+  "state_dir": "./state",
+
+  "daily_limit": 60,
+  "draft_order": "newest",
+  "max_retries": 2,
+  "retry_interval_seconds": 20,
+
+  "followup_interval_days": 3,
+  "followup_max_rounds": 4,
+  "followup_daily_limit": 60,
+  "followup_angles": [
+    "补充价值点：从客户官网确认的主营业务切入，给一个首封未提及、但对口的具体产品或规格角度",
+    "社会证明：用可核实的第三方事实（公开评分、逐批测试、发货前照片）建立信任",
+    "低门槛动作：主动提出寄一小包样品，不要求下单，只求对方摸到实物",
+    "礼貌收尾：尊重对方节奏，说明若暂时不需要就不再打扰，留一个未来可随时联系的口子"
+  ],
+
+  "_sheets说明": "台账 4 个 sheet 的名称映射。列顺序由 init_ledger.py 固定，不要调整列序。",
+  "sheets": {
+    "detail": "客户开发台账",
+    "dedup": "已开发去重清单",
+    "replies": "客户回信登记",
+    "followup": "跟进排期"
+  },
+
+  "_notify说明": "回信推送给操作者本人。chat_id 留空则自动从 CLI 身份解析；不需要推送可把 enabled 设为 false。",
+  "notify": {
+    "enabled": true,
+    "chat_id": "",
+    "translate_to": "中文",
+    "max_bytes": 20000,
+    "body_bytes_limit": 12000,
+    "translation_bytes_limit": 6000
+  }
+}

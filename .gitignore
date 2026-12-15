@@ -1,0 +1,26 @@
+# 私密配置（绝不上传）
+scripts/config.json
+config.json
+
+# 运行状态与数据（可重建，不上传）
+state/
+*.xlsx
+*.xlsx.bak-*
+邮件草稿/
+drafts/
+*.eml
+
+# 候选名单与去重中间产物
+*_leads.json
+dedup_result.json
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+
+# 系统
+.DS_Store
+Thumbs.db
