@@ -6,16 +6,46 @@
 
 ---
 
+## 换成自己的信息（安装后先做这 4 步）
+
+仓库与 Release 包**不含任何作者个人信息**（`config.json`、草稿、台账、状态文件均已被 `.gitignore` 排除）。别人用起来只需替换下面 4 处，**不用改代码**：
+
+| #   | 要换的东西                                  | 改哪里                                                                                                                                                                             | 是否必须    |
+| --- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| 1   | 发件账号、台账 / 草稿 / 附件路径、推送 `chat_id`、每日上限等 | 复制 `scripts/config.example.json` 为 `scripts/config.json` 后填写；其中 `sender_email` 必须与已授权的 Gmail 连接账号完全一致                                                                           | 必须      |
+| 2   | 邮件签名                                   | `references/writing.md` 的「标准签名」代码块，把 `<你的名字>` `<职位>` `<公司名>` `<一句话业务定位>` 等占位符换成自己的姓名、职位、公司、产地、市场、官网、邮箱、WhatsApp                                                                 | 必须      |
+| 3   | 公司介绍附件                                 | 放入自己的 PDF / DOCX，路径填 `config.attachment_path`（缺失即拒发）                                                                                                                            | 必须      |
+| 4   | 产品卖点与账号授权                              | `references/writing.md` 的「产品卖点」按自己产品线重写；`maton` 用自己的 Gmail 完成 OAuth（scopes 含 `gmail.compose` `gmail.modify` `gmail.send`）；`wecom-cli` 授权自己的企业微信（不需要推送可设 `notify.enabled=false`） | 建议 / 必须 |
+
+```bash
+# 1. 克隆到自己的 skills 目录
+git clone https://github.com/Ekin1of1/b2b-daily-outreach.git ~/.workbuddy/skills/b2b-daily-outreach
+pip install -r ~/.workbuddy/skills/b2b-daily-outreach/requirements.txt
+
+# 2. 生成自己的配置（不会被提交）
+cd ~/.workbuddy/skills/b2b-daily-outreach
+cp scripts/config.example.json scripts/config.json   # 填 sender_email / ledger_path / draft_dir / attachment_path
+
+# 3. 改 references/writing.md：换成自己的签名与产品卖点
+
+# 4. 生成台账模板
+python3 scripts/init_ledger.py
+```
+
+可选的署名改动：`LICENSE` 的版权行、`README.md` 里的 `git clone` 地址（指向你自己的仓库）。
+
+---
+
 ## 它解决什么问题
 
-| 痛点 | 本 Skill 的做法 |
-|---|---|
-| 两条找客渠道撞车、同一家被开发两次 | 网页 / 地图 / 台账**三方交叉去重**，只放行 `qualified` |
-| 群发信一眼 AI 味、石沉大海 | 每封 ≥2 个公司专属事实 + ≥1 处官网原话，配英文去 AI 味清单 |
-| 发信失败要人工一个个查 | 逐封容错 + 失败原因归类 + 自动补发，已发不重复 |
-| 跟进靠记性、容易骚扰已回复客户 | 固定间隔、最多 4 轮、**回信即停**（脚本双重校验） |
-| 漏看客户回信、或 Agent 擅自回复 | 回信只登记不回复，原文 + 译文推送到你本人 |
-| 断电/中断后状态混乱 | 所有状态落盘，可安全重跑，幂等 |
+| 痛点                  | 本 Skill 的做法                            |
+| ------------------- | -------------------------------------- |
+| 两条找客渠道撞车、同一家被开发两次   | 网页 / 地图 / 台账**三方交叉去重**，只放行 `qualified` |
+| 群发信一眼 AI 味、石沉大海     | 每封 ≥2 个公司专属事实 + ≥1 处官网原话，配英文去 AI 味清单   |
+| 发信失败要人工一个个查         | 逐封容错 + 失败原因归类 + 自动补发，已发不重复             |
+| 跟进靠记性、容易骚扰已回复客户     | 固定间隔、最多 4 轮、**回信即停**（脚本双重校验）           |
+| 漏看客户回信、或 Agent 擅自回复 | 回信只登记不回复，原文 + 译文推送到你本人                 |
+| 断电/中断后状态混乱          | 所有状态落盘，可安全重跑，幂等                        |
 
 ## 快速开始
 
@@ -84,21 +114,21 @@ python3 scripts/followup_via_maton.py --send
 
 `scripts/config.json`（从 `config.example.json` 复制，已被 `.gitignore` 忽略）：
 
-| 字段 | 说明 |
-|---|---|
-| `sender_email` | 发件账号。**必须**与已授权的 ACTIVE Gmail 连接账号一致，否则脚本拒发 |
-| `mail_cli` / `mail_cli_bin_dir` | Gmail 网关 CLI（默认 `maton`）及其 bin 目录 |
-| `wecom_cli` / `wecom_cli_bin_dir` | 推送 CLI（默认 `wecom-cli`）及其 bin 目录 |
-| `draft_dir` / `followup_subdir` | 草稿目录与跟进信子目录名 |
-| `ledger_path` | 台账 xlsx 路径 |
-| `attachment_path` | 每封必附的公司介绍文件；缺失即拒发 |
-| `state_dir` | 状态文件目录（已发去重、失败原因、回信、译文等） |
-| `archive_sent` / `archive_dir` | 发送成功后是否把草稿归档到 `已发送/<日期>/`（默认 `true`）；`archive_dir` 留空表示放在各自草稿目录下 |
-| `daily_limit` / `followup_daily_limit` | 每日首封 / 跟进上限 |
-| `followup_interval_days` / `followup_max_rounds` | 跟进间隔与最大轮次 |
-| `followup_angles` | 四轮跟进写作角度 |
-| `sheets` | 台账 4 个 sheet 的名称映射（列顺序固定） |
-| `notify` | 回信推送：`enabled` / `chat_id` / `translate_to` / 截断阈值 |
+| 字段                                               | 说明                                                               |
+| ------------------------------------------------ | ---------------------------------------------------------------- |
+| `sender_email`                                   | 发件账号。**必须**与已授权的 ACTIVE Gmail 连接账号一致，否则脚本拒发                      |
+| `mail_cli` / `mail_cli_bin_dir`                  | Gmail 网关 CLI（默认 `maton`）及其 bin 目录                                |
+| `wecom_cli` / `wecom_cli_bin_dir`                | 推送 CLI（默认 `wecom-cli`）及其 bin 目录                                  |
+| `draft_dir` / `followup_subdir`                  | 草稿目录与跟进信子目录名                                                     |
+| `ledger_path`                                    | 台账 xlsx 路径                                                       |
+| `attachment_path`                                | 每封必附的公司介绍文件；缺失即拒发                                                |
+| `state_dir`                                      | 状态文件目录（已发去重、失败原因、回信、译文等）                                         |
+| `archive_sent` / `archive_dir`                   | 发送成功后是否把草稿归档到 `已发送/<日期>/`（默认 `true`）；`archive_dir` 留空表示放在各自草稿目录下 |
+| `daily_limit` / `followup_daily_limit`           | 每日首封 / 跟进上限                                                      |
+| `followup_interval_days` / `followup_max_rounds` | 跟进间隔与最大轮次                                                        |
+| `followup_angles`                                | 四轮跟进写作角度                                                         |
+| `sheets`                                         | 台账 4 个 sheet 的名称映射（列顺序固定）                                        |
+| `notify`                                         | 回信推送：`enabled` / `chat_id` / `translate_to` / 截断阈值               |
 
 相对路径以 `config.json` 所在目录为基准，支持 `~` 与环境变量。
 
@@ -135,16 +165,3 @@ references/
   ledger_schema.md            # 台账列定义与状态文件契约
 ```
 
-## 安全边界
-
-- 所有脚本**只发全新邮件**，不调用任何 reply / thread 接口；跟进信绝不使用 `Re:`。
-- 发件账号与已授权连接不一致时**拒发**，不会误用其他账号。
-- 回信推送**只发给操作者本人**（`notify.chat_id` 或 CLI 授权身份），绝不推给客户或第三方。
-- 收件地址非合法邮箱（占位符）时跳过并记入失败原因，不会发出，也不会占用补发轮次。
-- 附件路径不存在时拒发（退出码 3），避免发出没有公司介绍的裸信；`--dry-run` 只如实告警，不阻断预览。
-- 发送成功后草稿归档到 `已发送/<日期>/`，即使状态文件丢失也不会整目录重发。
-- 邮件已发出但状态文件写入失败时立即中断整批（退出码 4），不会进入补发造成重复发送。
-
-## 许可证
-
-MIT，见 [LICENSE](LICENSE)。
